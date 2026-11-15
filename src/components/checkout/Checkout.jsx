@@ -73,14 +73,7 @@ const Checkout = () => {
                                         cart={cart}
                                         address={selectedUserCheckoutAddress}
                                         paymentMethod={paymentMethod}/>}
-                {/* {activeStep === 3 && 
-                    <>
-                        {paymentMethod === "Stripe" ? (
-                            <StripePayment />
-                        ) : (
-                            <PaypalPayment />
-                        )}
-                    </>} */
+                {
                   activeStep === 3 && <RazorpayPayment /> }
             </div>
         )}

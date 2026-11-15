@@ -1,10 +1,15 @@
+
 import api from "../../api/api";
 import toast from "react-hot-toast";
 
-export const fetchProducts = (queryString) => async (dispatch) => {
+// ==================== PRODUCTS ====================
+let razorpayOrderRequest = null;
+export const fetchProducts = (queryString = "") => async (dispatch) => {
     try {
         dispatch({ type: "IS_FETCHING" });
+
         const { data } = await api.get(`/public/products?${queryString}`);
+
         dispatch({
             type: "FETCH_PRODUCTS",
             payload: data.content,
@@ -14,21 +19,26 @@ export const fetchProducts = (queryString) => async (dispatch) => {
             totalPages: data.totalPages,
             lastPage: data.lastPage,
         });
+
         dispatch({ type: "IS_SUCCESS" });
     } catch (error) {
-        console.log(error);
-        dispatch({ 
+        console.error("Fetch products error:", error);
+
+        dispatch({
             type: "IS_ERROR",
             payload: error?.response?.data?.message || "Failed to fetch products",
-         });
+        });
     }
 };
 
+// ==================== CATEGORIES ====================
 
 export const fetchCategories = () => async (dispatch) => {
     try {
         dispatch({ type: "CATEGORY_LOADER" });
-        const { data } = await api.get(`/public/categories`);
+
+        const { data } = await api.get("/public/categories");
+
         dispatch({
             type: "FETCH_CATEGORIES",
             payload: data.content,
@@ -38,667 +48,829 @@ export const fetchCategories = () => async (dispatch) => {
             totalPages: data.totalPages,
             lastPage: data.lastPage,
         });
-        dispatch({ type: "IS_ERROR" });
+
+        dispatch({ type: "CATEGORY_SUCCESS" });
     } catch (error) {
-        console.log(error);
-        dispatch({ 
+        console.error("Fetch categories error:", error);
+
+        dispatch({
             type: "IS_ERROR",
             payload: error?.response?.data?.message || "Failed to fetch categories",
-         });
+        });
     }
 };
 
+// ==================== CART ====================
 
-export const addToCart = (data, qty = 1, toast) => 
+export const addToCart = (product, qty = 1, toastInstance = toast) =>
     (dispatch, getState) => {
-        // Find the product
         const { products } = getState().products;
-        const getProduct = products.find(
-            (item) => item.productId === data.productId
+        const existingProduct = products?.find(
+            (item) => item.productId === product.productId
         );
 
-        // Check for stocks
-        const isQuantityExist = getProduct.quantity >= qty;
+        // Use the product passed in if it is not in the current products list.
+        const stockProduct = existingProduct || product;
 
-        // If in stock -> add
-        if (isQuantityExist) {
-            dispatch({ type: "ADD_CART", payload: {...data, quantity: qty}});
-            toast.success(`${data?.productName} added to the cart`);
-            localStorage.setItem("cartItems", JSON.stringify(getState().carts.cart));
-        } else {
-            // error
-            toast.error("Out of stock");
-        }
-};
-
-
-export const increaseCartQuantity = 
-    (data, toast, currentQuantity, setCurrentQuantity) =>
-    (dispatch, getState) => {
-        // Find the product
-        const { products } = getState().products;
-        
-        const getProduct = products.find(
-            (item) => item.productId === data.productId
-        );
-
-        const isQuantityExist = getProduct.quantity >= currentQuantity + 1;
-
-        if (isQuantityExist) {
-            const newQuantity = currentQuantity + 1;
-            setCurrentQuantity(newQuantity);
-
-            dispatch({
-                type: "ADD_CART",
-                payload: {...data, quantity: newQuantity + 1 },
-            });
-            localStorage.setItem("cartItems", JSON.stringify(getState().carts.cart));
-        } else {
-            toast.error("Quantity Reached to Limit");
+        if (!stockProduct || stockProduct.quantity < qty) {
+            toastInstance.error("Out of stock");
+            return;
         }
 
-    };
-
-
-
-export const decreaseCartQuantity = 
-    (data, newQuantity) => (dispatch, getState) => {
         dispatch({
             type: "ADD_CART",
-            payload: {...data, quantity: newQuantity},
+            payload: { ...product, quantity: qty },
         });
-        localStorage.setItem("cartItems", JSON.stringify(getState().carts.cart));
-    }
 
-export const removeFromCart =  (data, toast) => (dispatch, getState) => {
-    dispatch({type: "REMOVE_CART", payload: data });
-    toast.success(`${data.productName} removed from cart`);
-    localStorage.setItem("cartItems", JSON.stringify(getState().carts.cart));
-}
+        toastInstance.success(`${product?.productName} added to the cart`);
 
+        localStorage.setItem(
+            "cartItems",
+            JSON.stringify(getState().carts.cart)
+        );
+    };
 
+export const increaseCartQuantity =
+    (product, toastInstance, currentQuantity, setCurrentQuantity) =>
+    (dispatch, getState) => {
+        const { products } = getState().products;
 
-export const authenticateSignInUser 
-    = (sendData, toast, reset, navigate, setLoader) => async (dispatch) => {
+        const stockProduct = products?.find(
+            (item) => item.productId === product.productId
+        ) || product;
+
+        const newQuantity = currentQuantity + 1;
+
+        if (!stockProduct || newQuantity > stockProduct.quantity) {
+            toastInstance.error("Quantity reached the stock limit");
+            return;
+        }
+
+        setCurrentQuantity(newQuantity);
+
+        dispatch({
+            type: "ADD_CART",
+            payload: { ...product, quantity: newQuantity },
+        });
+
+        localStorage.setItem(
+            "cartItems",
+            JSON.stringify(getState().carts.cart)
+        );
+    };
+
+export const decreaseCartQuantity =
+    (product, newQuantity) => (dispatch, getState) => {
+        if (newQuantity < 1) return;
+
+        dispatch({
+            type: "ADD_CART",
+            payload: { ...product, quantity: newQuantity },
+        });
+
+        localStorage.setItem(
+            "cartItems",
+            JSON.stringify(getState().carts.cart)
+        );
+    };
+
+export const removeFromCart = (product, toastInstance = toast) =>
+    (dispatch, getState) => {
+        dispatch({ type: "REMOVE_CART", payload: product });
+
+        toastInstance.success(`${product.productName} removed from cart`);
+
+        localStorage.setItem(
+            "cartItems",
+            JSON.stringify(getState().carts.cart)
+        );
+    };
+
+// ==================== AUTHENTICATION ====================
+
+export const authenticateSignInUser =
+    (sendData, toastInstance, reset, navigate, setLoader) =>
+    async (dispatch) => {
         try {
             setLoader(true);
+
             const { data } = await api.post("/auth/signin", sendData);
+
             dispatch({ type: "LOGIN_USER", payload: data });
+
             localStorage.setItem("auth", JSON.stringify(data));
+
             reset();
-            toast.success("Login Success");
+            toastInstance.success("Login Success");
             navigate("/");
         } catch (error) {
-            console.log(error);
-            toast.error(error?.response?.data?.message || "Internal Server Error");
+            console.error("Login error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.message || "Internal Server Error"
+            );
         } finally {
             setLoader(false);
         }
-}
+    };
 
-
-export const registerNewUser 
-    = (sendData, toast, reset, navigate, setLoader) => async (dispatch) => {
+export const registerNewUser =
+    (sendData, toastInstance, reset, navigate, setLoader) =>
+    async (dispatch) => {
         try {
             setLoader(true);
+
             const { data } = await api.post("/auth/signup", sendData);
+
             reset();
-            toast.success(data?.message || "User Registered Successfully");
+
+            toastInstance.success(
+                data?.message || "User Registered Successfully"
+            );
+
             navigate("/login");
         } catch (error) {
-            console.log(error);
-            toast.error(error?.response?.data?.message || error?.response?.data?.password || "Internal Server Error");
+            console.error("Registration error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.message ||
+                error?.response?.data?.password ||
+                "Internal Server Error"
+            );
         } finally {
             setLoader(false);
         }
-};
-
+    };
 
 export const logOutUser = (navigate) => (dispatch) => {
-    dispatch({ type:"LOG_OUT" });
+    dispatch({ type: "LOG_OUT" });
+
     localStorage.removeItem("auth");
+    localStorage.removeItem("client-secret");
+
     navigate("/login");
 };
 
+// ==================== USER ADDRESSES ====================
+
 export const addUpdateUserAddress =
-     (sendData, toast, addressId, setOpenAddressModal) => async (dispatch, getState) => {
-    /*
-    const { user } = getState().auth;
-    await api.post(`/addresses`, sendData, {
-          headers: { Authorization: "Bearer " + user.jwtToken },
-        });
-    */
-    dispatch({ type:"BUTTON_LOADER" });
-    try {
-        if (!addressId) {
-            const { data } = await api.post("/addresses", sendData);
-        } else {
-            await api.put(`/addresses/${addressId}`, sendData);
-        }
-        dispatch(getUserAddresses());
-        toast.success("Address saved successfully");
-        dispatch({ type:"IS_SUCCESS" });
-    } catch (error) {
-        console.log(error);
-        toast.error(error?.response?.data?.message || "Internal Server Error");
-        dispatch({ type:"IS_ERROR", payload: null });
-    } finally {
-        setOpenAddressModal(false);
-    }
-};
-
-
-export const deleteUserAddress = 
-    (toast, addressId, setOpenDeleteModal) => async (dispatch, getState) => {
-    try {
+    (sendData, toastInstance, addressId, setOpenAddressModal) =>
+    async (dispatch) => {
         dispatch({ type: "BUTTON_LOADER" });
-        await api.delete(`/addresses/${addressId}`);
-        dispatch({ type: "IS_SUCCESS" });
-        dispatch(getUserAddresses());
-        dispatch(clearCheckoutAddress());
-        toast.success("Address deleted successfully");
-    } catch (error) {
-        console.log(error);
-        dispatch({ 
-            type: "IS_ERROR",
-            payload: error?.response?.data?.message || "Some Error Occured",
-         });
-    } finally {
-        setOpenDeleteModal(false);
-    }
-};
 
-export const clearCheckoutAddress = () => {
-    return {
-        type: "REMOVE_CHECKOUT_ADDRESS",
-    }
-};
+        try {
+            if (!addressId) {
+                await api.post("/addresses", sendData);
+            } else {
+                await api.put(`/addresses/${addressId}`, sendData);
+            }
 
-export const getUserAddresses = () => async (dispatch, getState) => {
+            await dispatch(getUserAddresses());
+
+            toastInstance.success("Address saved successfully");
+            dispatch({ type: "IS_SUCCESS" });
+        } catch (error) {
+            console.error("Save address error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.message || "Internal Server Error"
+            );
+
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Failed to save address",
+            });
+        } finally {
+            setOpenAddressModal(false);
+        }
+    };
+
+export const deleteUserAddress =
+    (toastInstance, addressId, setOpenDeleteModal) =>
+    async (dispatch) => {
+        try {
+            dispatch({ type: "BUTTON_LOADER" });
+
+            await api.delete(`/addresses/${addressId}`);
+
+            dispatch({ type: "IS_SUCCESS" });
+
+            await dispatch(getUserAddresses());
+            dispatch(clearCheckoutAddress());
+
+            toastInstance.success("Address deleted successfully");
+        } catch (error) {
+            console.error("Delete address error:", error);
+
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Some error occurred",
+            });
+        } finally {
+            setOpenDeleteModal(false);
+        }
+    };
+
+export const clearCheckoutAddress = () => ({
+    type: "REMOVE_CHECKOUT_ADDRESS",
+});
+
+export const getUserAddresses = () => async (dispatch) => {
     try {
         dispatch({ type: "IS_FETCHING" });
-        const { data } = await api.get(`/addresses`);
-        dispatch({type: "USER_ADDRESS", payload: data});
+
+        const { data } = await api.get("/addresses");
+
+        dispatch({
+            type: "USER_ADDRESS",
+            payload: data,
+        });
+
         dispatch({ type: "IS_SUCCESS" });
+
+        return data;
     } catch (error) {
-        console.log(error);
-        dispatch({ 
+        console.error("Fetch addresses error:", error);
+
+        dispatch({
             type: "IS_ERROR",
             payload: error?.response?.data?.message || "Failed to fetch user addresses",
-         });
+        });
+
+        throw error;
     }
 };
 
 export const selectUserCheckoutAddress = (address) => {
     localStorage.setItem("CHECKOUT_ADDRESS", JSON.stringify(address));
-    
+
     return {
         type: "SELECT_CHECKOUT_ADDRESS",
         payload: address,
-    }
+    };
 };
 
+// ==================== PAYMENT METHOD ====================
 
-export const addPaymentMethod = (method) => {
-    return {
-        type: "ADD_PAYMENT_METHOD",
-        payload: method,
-    }
-};
+export const addPaymentMethod = (method) => ({
+    type: "ADD_PAYMENT_METHOD",
+    payload: method,
+});
 
+// ==================== SERVER CART ====================
 
-export const createUserCart = (sendCartItems) => async (dispatch, getState) => {
+export const createUserCart = (sendCartItems) => async (dispatch) => {
     try {
         dispatch({ type: "IS_FETCHING" });
-        await api.post('/cart/create', sendCartItems);
+
+        await api.post("/cart/create", sendCartItems);
+
         await dispatch(getUserCart());
+
+        dispatch({ type: "IS_SUCCESS" });
     } catch (error) {
-        console.log(error);
-        dispatch({ 
+        console.error("Create cart error:", error);
+
+        dispatch({
             type: "IS_ERROR",
             payload: error?.response?.data?.message || "Failed to create cart items",
-         });
+        });
     }
 };
-
 
 export const getUserCart = () => async (dispatch, getState) => {
     try {
         dispatch({ type: "IS_FETCHING" });
-        const { data } = await api.get('/carts/users/cart');
-        
+
+        const { data } = await api.get("/carts/users/cart");
+
         dispatch({
             type: "GET_USER_CART_PRODUCTS",
             payload: data.products,
             totalPrice: data.totalPrice,
-            cartId: data.cartId
-        })
-        localStorage.setItem("cartItems", JSON.stringify(getState().carts.cart));
+            cartId: data.cartId,
+        });
+
+        localStorage.setItem(
+            "cartItems",
+            JSON.stringify(getState().carts.cart)
+        );
+
         dispatch({ type: "IS_SUCCESS" });
+
+        return data;
     } catch (error) {
-        console.log(error);
-        dispatch({ 
+        console.error("Fetch cart error:", error);
+
+        dispatch({
             type: "IS_ERROR",
             payload: error?.response?.data?.message || "Failed to fetch cart items",
-         });
+        });
+
+        throw error;
     }
 };
 
-// // CREATE RAZORPAY ORDER (replaces createStripePaymentSecret)
-// export const createRazorpayOrder = (sendData) => async (dispatch) => {
-//     dispatch({ type: "FETCH_PRODUCTS_REQUEST" });
-//     try {
-//         const token = localStorage.getItem("token");
-//         const res = await fetch("http://localhost:8080/api/order/razorpay/create", {
-//             method: "POST",
-//             headers: {
-//                 "Content-Type": "application/json",
-//                 "Authorization": `Bearer ${token}`
-//             },
-//             body: JSON.stringify(sendData)
-//         });
-//         const data = await res.json();
-//         dispatch({ type: "SET_RAZORPAY_ORDER_ID", payload: data.razorpayOrderId });
-//     } catch (err) {
-//         dispatch({ type: "SET_ERROR", payload: err.message });
-//     }
-// };
-
-// // VERIFY PAYMENT (replaces Stripe's confirmPayment)
-// export const verifyRazorpayPayment = (paymentData, navigate) => async (dispatch) => {
-//     try {
-//         const token = localStorage.getItem("token");
-//         const res = await fetch("http://localhost:8080/api/order/razorpay/verify", {
-//             method: "POST",
-//             headers: {
-//                 "Content-Type": "application/json",
-//                 "Authorization": `Bearer ${token}`
-//             },
-//             body: JSON.stringify(paymentData)
-//         });
-//         const data = await res.json();
-//         if (data.status === "success") {
-//             toast.success("Payment successful!");
-//             navigate("/order-confirm");
-//         }
-//     } catch (err) {
-//         dispatch({ type: "SET_ERROR", payload: err.message });
-//     }
-// };
-
-  // ← import your axios instance
-
-// CREATE RAZORPAY ORDER
-//  
+// ==================== RAZORPAY ====================
 
 
-// CREATE RAZORPAY ORDER
+ // ==================== RAZORPAY ====================
+
 export const createRazorpayOrder = (sendData) => async (dispatch) => {
+    if (razorpayOrderRequest) {
+        return razorpayOrderRequest;
+    }
+
     dispatch({ type: "IS_FETCHING" });
-    try {
-        const res = await api.post("/order/razorpay/create", sendData);
-        dispatch({ 
-            type: "SET_RAZORPAY_ORDER_ID", 
-            payload: res.data.razorpayOrderId 
-        });
-        dispatch({ type: "IS_SUCCESS" });  // ← ADD THIS LINE
-    } catch (err) {
-        dispatch({ type: "IS_ERROR", payload: err.message });
-    }
-};
 
-// VERIFY RAZORPAY PAYMENT
-export const verifyRazorpayPayment = (paymentData, navigate) => async (dispatch) => {
-    try {
-        const res = await api.post("/order/razorpay/verify", paymentData);
-        if (res.data.status === "success") {
-            localStorage.removeItem("CHECKOUT_ADDRESS");
-            localStorage.removeItem("cartItems");
-            dispatch({ type: "CLEAR_CART" });
-            dispatch({ type: "REMOVE_CHECKOUT_ADDRESS" });
-            dispatch({ type: "SET_RAZORPAY_ORDER_ID", payload: null }); // ← clear after payment
-            toast.success("Payment successful!");
-            navigate("/order-confirm");
-        }
-    } catch (err) {
-        dispatch({ type: "IS_ERROR", payload: err.message }); // ← fix SET_ERROR too
-    }
-};
-export const createStripePaymentSecret 
-    = (sendData) => async (dispatch, getState) => {
+    razorpayOrderRequest = (async () => {
         try {
-            dispatch({ type: "IS_FETCHING" });
-            const { data } = await api.post("/order/stripe-client-secret", sendData);
-            dispatch({ type: "CLIENT_SECRET", payload: data });
-              localStorage.setItem("client-secret", JSON.stringify(data));
-              dispatch({ type: "IS_SUCCESS" });
-        } catch (error) {
-            console.log(error);
-            toast.error(error?.response?.data?.message || "Failed to create client secret");
-        }
-};
-
-
-export const stripePaymentConfirmation 
-    = (sendData, setErrorMesssage, setLoadng, toast) => async (dispatch, getState) => {
-        try {
-            const response  = await api.post("/order/users/payments/online", sendData);
-            if (response.data) {
-                localStorage.removeItem("CHECKOUT_ADDRESS");
-                localStorage.removeItem("cartItems");
-                localStorage.removeItem("client-secret");
-                dispatch({ type: "REMOVE_CLIENT_SECRET_ADDRESS"});
-                dispatch({ type: "CLEAR_CART"});
-                toast.success("Order Accepted");
-              } else {
-                setErrorMesssage("Payment Failed. Please try again.");
-              }
-        } catch (error) {
-            setErrorMesssage("Payment Failed. Please try again.");
-        }
-};
-
-export const analyticsAction = () => async (dispatch, getState) => {
-        try {
-            dispatch({ type: "IS_FETCHING"});
-            const { data } = await api.get('/admin/app/analytics');
-            dispatch({
-                type: "FETCH_ANALYTICS",
-                payload: data,
-            })
-            dispatch({ type: "IS_SUCCESS"});
-        } catch (error) {
-            dispatch({ 
-                type: "IS_ERROR",
-                payload: error?.response?.data?.message || "Failed to fetch analytics data",
-            });
-        }
-};
-
-export const getOrdersForDashboard = (queryString, isAdmin) => async (dispatch) => {
-    try {
-        dispatch({ type: "IS_FETCHING" });
-        const endpoint = isAdmin ? "/admin/orders" : "/seller/orders";
-        const { data } = await api.get(`${endpoint}?${queryString}`);
-        dispatch({
-            type: "GET_ADMIN_ORDERS",
-            payload: data.content,
-            pageNumber: data.pageNumber,
-            pageSize: data.pageSize,
-            totalElements: data.totalElements,
-            totalPages: data.totalPages,
-            lastPage: data.lastPage,
-        });
-        dispatch({ type: "IS_SUCCESS" });
-    } catch (error) {
-        console.log(error);
-        dispatch({ 
-            type: "IS_ERROR",
-            payload: error?.response?.data?.message || "Failed to fetch orders data",
-         });
-    }
-};
-
-
-
-export const updateOrderStatusFromDashboard =
-     (orderId, orderStatus, toast, setLoader, isAdmin) => async (dispatch, getState) => {
-    try {
-        setLoader(true);
-        const endpoint = isAdmin ? "/admin/orders/" : "/seller/orders/";
-        const { data } = await api.put(`${endpoint}${orderId}/status`, { status: orderStatus});
-        toast.success(data.message || "Order updated successfully");
-        await dispatch(getOrdersForDashboard());
-    } catch (error) {
-        console.log(error);
-        toast.error(error?.response?.data?.message || "Internal Server Error");
-    } finally {
-        setLoader(false)
-    }
-};
-
-
-export const dashboardProductsAction = (queryString, isAdmin) => async (dispatch) => {
-    try {
-        dispatch({ type: "IS_FETCHING" });
-        const endpoint = isAdmin ? "/admin/products" : "/seller/products";
-        const { data } = await api.get(`${endpoint}?${queryString}`);
-        dispatch({
-            type: "FETCH_PRODUCTS",
-            payload: data.content,
-            pageNumber: data.pageNumber,
-            pageSize: data.pageSize,
-            totalElements: data.totalElements,
-            totalPages: data.totalPages,
-            lastPage: data.lastPage,
-        });
-        dispatch({ type: "IS_SUCCESS" });
-    } catch (error) {
-        console.log(error);
-        dispatch({ 
-            type: "IS_ERROR",
-            payload: error?.response?.data?.message || "Failed to fetch dashboard products",
-         });
-    }
-};
-
-
-export const updateProductFromDashboard = 
-    (sendData, toast, reset, setLoader, setOpen, isAdmin) => async (dispatch) => {
-    try {
-        setLoader(true);
-        const endpoint = isAdmin ? "/admin/products/" : "/seller/products/";
-        await api.put(`${endpoint}${sendData.id}`, sendData);
-        toast.success("Product update successful");
-        reset();
-        setLoader(false);
-        setOpen(false);
-        await dispatch(dashboardProductsAction());
-    } catch (error) {
-        toast.error(error?.response?.data?.description || "Product update failed");
-     
-    }
-};
-
-
-
-export const addNewProductFromDashboard = 
-    (sendData, toast, reset, setLoader, setOpen, isAdmin) => async(dispatch, getState) => {
-        try {
-            setLoader(true);
-            const endpoint = isAdmin ? "/admin/categories/" : "/seller/categories/";
-            await api.post(`${endpoint}${sendData.categoryId}/product`,
+            const { data } = await api.post(
+                "/order/razorpay/create",
                 sendData
             );
-            toast.success("Product created successfully");
-            reset();
-            setOpen(false);
-            await dispatch(dashboardProductsAction());
+
+            const orderId = data?.razorpayOrderId || data?.id;
+
+            if (!orderId) {
+                throw new Error("Razorpay order ID not found");
+            }
+
+            dispatch({
+                type: "SET_RAZORPAY_ORDER_ID",
+                payload: orderId,
+            });
+
+            dispatch({ type: "IS_SUCCESS" });
+
+            return { ...data, razorpayOrderId: orderId };
+
         } catch (error) {
-            console.error(err);
-            toast.error(err?.response?.data?.description || "Product creation failed");
+            console.error("Create Razorpay order error:", error);
+
+            dispatch({
+                type: "IS_ERROR",
+                payload:
+                    error?.response?.data?.message ||
+                    error?.response?.data?.error ||
+                    error?.message ||
+                    "Failed to create Razorpay order",
+            });
+
+            throw error;
+
+        } finally {
+            razorpayOrderRequest = null;
+        }
+    })();
+
+    return razorpayOrderRequest;
+};
+
+
+export const verifyRazorpayPayment = (sendData, navigate) => async (dispatch) => {
+    dispatch({ type: "IS_FETCHING" });
+
+    try {
+        const { data } = await api.post(
+            "/order/razorpay/verify",
+            sendData
+        );
+
+        dispatch({ type: "IS_SUCCESS" });
+
+        toast.success("Payment successful!");
+
+        if (navigate) {
+            navigate("/order-confirm");
+        }
+
+        return data;
+
+    } catch (error) {
+        console.error("Verify Razorpay payment error:", error);
+
+        const message =
+            error?.response?.data?.message ||
+            error?.response?.data?.error ||
+            "Payment verification failed.";
+
+        dispatch({ type: "IS_ERROR", payload: message });
+
+        toast.error(message);
+        throw error;
+    }
+};
+
+
+// ==================== ORDERS DASHBOARD ====================
+
+export const getOrdersForDashboard =
+    (queryString = "", isAdmin = true) => async (dispatch) => {
+        try {
+            dispatch({ type: "IS_FETCHING" });
+
+            const endpoint = isAdmin ? "/admin/orders" : "/seller/orders";
+
+            const { data } = await api.get(
+                `${endpoint}?${queryString || ""}`
+            );
+
+            dispatch({
+                type: "GET_ADMIN_ORDERS",
+                payload: data.content,
+                pageNumber: data.pageNumber,
+                pageSize: data.pageSize,
+                totalElements: data.totalElements,
+                totalPages: data.totalPages,
+                lastPage: data.lastPage,
+            });
+
+            dispatch({ type: "IS_SUCCESS" });
+        } catch (error) {
+            console.error("Fetch dashboard orders error:", error);
+
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Failed to fetch orders data",
+            });
+        }
+    };
+
+export const updateOrderStatusFromDashboard =
+    (orderId, orderStatus, toastInstance, setLoader, isAdmin) =>
+    async (dispatch) => {
+        try {
+            setLoader(true);
+
+            const endpoint = isAdmin ? "/admin/orders/" : "/seller/orders/";
+
+            const { data } = await api.put(
+                `${endpoint}${orderId}/status`,
+                { status: orderStatus }
+            );
+
+            toastInstance.success(data.message || "Order updated successfully");
+
+            await dispatch(getOrdersForDashboard("", isAdmin));
+        } catch (error) {
+            console.error("Update order status error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.message || "Internal Server Error"
+            );
         } finally {
             setLoader(false);
         }
-    }
+    };
 
-export const deleteProduct = 
-    (setLoader, productId, toast, setOpenDeleteModal, isAdmin) => async (dispatch, getState) => {
-    try {
-        setLoader(true)
-        const endpoint = isAdmin ? "/admin/products/" : "/seller/products/";
-        await api.delete(`${endpoint}${productId}`);
-        toast.success("Product deleted successfully");
-        setLoader(false);
-        setOpenDeleteModal(false);
-        await dispatch(dashboardProductsAction());
-    } catch (error) {
-        console.log(error);
-        toast.error(
-            error?.response?.data?.message || "Some Error Occured"
-        )
-    }
-};
+// ==================== DASHBOARD PRODUCTS ====================
 
+export const dashboardProductsAction =
+    (queryString = "", isAdmin = true) => async (dispatch) => {
+        try {
+            dispatch({ type: "IS_FETCHING" });
 
-export const updateProductImageFromDashboard = 
-    (formData, productId, toast, setLoader, setOpen, isAdmin) => async (dispatch) => {
-    try {
-        setLoader(true);
-        const endpoint = isAdmin ? "/admin/products/" : "/seller/products/";
-        await api.put(`${endpoint}${productId}/image`, formData);
-        toast.success("Image upload successful");
-        setLoader(false);
-        setOpen(false);
-        await dispatch(dashboardProductsAction());
-    } catch (error) {
-        toast.error(error?.response?.data?.description || "Product Image upload failed");
-     
-    }
-};
+            const endpoint = isAdmin ? "/admin/products" : "/seller/products";
 
-export const getAllCategoriesDashboard = (queryString) => async (dispatch) => {
-  dispatch({ type: "CATEGORY_LOADER" });
-  try {
-    const { data } = await api.get(`/public/categories?${queryString}`);
-    dispatch({
-      type: "FETCH_CATEGORIES",
-      payload: data["content"],
-      pageNumber: data["pageNumber"],
-      pageSize: data["pageSize"],
-      totalElements: data["totalElements"],
-      totalPages: data["totalPages"],
-      lastPage: data["lastPage"],
-    });
+            const { data } = await api.get(
+                `${endpoint}?${queryString || ""}`
+            );
 
-    dispatch({ type: "CATEGORY_SUCCESS" });
-  } catch (err) {
-    console.log(err);
+            dispatch({
+                type: "FETCH_PRODUCTS",
+                payload: data.content,
+                pageNumber: data.pageNumber,
+                pageSize: data.pageSize,
+                totalElements: data.totalElements,
+                totalPages: data.totalPages,
+                lastPage: data.lastPage,
+            });
 
-    dispatch({
-      type: "IS_ERROR",
-      payload: err?.response?.data?.message || "Failed to fetch categories",
-    });
-  }
-};
+            dispatch({ type: "IS_SUCCESS" });
+        } catch (error) {
+            console.error("Fetch dashboard products error:", error);
+
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Failed to fetch dashboard products",
+            });
+        }
+    };
+
+export const updateProductFromDashboard =
+    (sendData, toastInstance, reset, setLoader, setOpen, isAdmin) =>
+    async (dispatch) => {
+        try {
+            setLoader(true);
+
+            const endpoint = isAdmin ? "/admin/products/" : "/seller/products/";
+
+            await api.put(`${endpoint}${sendData.id}`, sendData);
+
+            toastInstance.success("Product update successful");
+
+            reset();
+            setOpen(false);
+
+            await dispatch(dashboardProductsAction("", isAdmin));
+        } catch (error) {
+            console.error("Update product error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.description || "Product update failed"
+            );
+        } finally {
+            setLoader(false);
+        }
+    };
+
+export const addNewProductFromDashboard =
+    (sendData, toastInstance, reset, setLoader, setOpen, isAdmin) =>
+    async (dispatch) => {
+        try {
+            setLoader(true);
+
+            const endpoint = isAdmin ? "/admin/categories/" : "/seller/categories/";
+
+            await api.post(
+                `${endpoint}${sendData.categoryId}/product`,
+                sendData
+            );
+
+            toastInstance.success("Product created successfully");
+
+            reset();
+            setOpen(false);
+
+            await dispatch(dashboardProductsAction("", isAdmin));
+        } catch (error) {
+            console.error("Create product error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.description ||
+                error?.response?.data?.message ||
+                "Product creation failed"
+            );
+        } finally {
+            setLoader(false);
+        }
+    };
+
+export const deleteProduct =
+    (setLoader, productId, toastInstance, setOpenDeleteModal, isAdmin) =>
+    async (dispatch) => {
+        try {
+            setLoader(true);
+
+            const endpoint = isAdmin ? "/admin/products/" : "/seller/products/";
+
+            await api.delete(`${endpoint}${productId}`);
+
+            toastInstance.success("Product deleted successfully");
+
+            setOpenDeleteModal(false);
+
+            await dispatch(dashboardProductsAction("", isAdmin));
+        } catch (error) {
+            console.error("Delete product error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.message || "Some error occurred"
+            );
+        } finally {
+            setLoader(false);
+        }
+    };
+
+export const updateProductImageFromDashboard =
+    (formData, productId, toastInstance, setLoader, setOpen, isAdmin) =>
+    async (dispatch) => {
+        try {
+            setLoader(true);
+
+            const endpoint = isAdmin ? "/admin/products/" : "/seller/products/";
+
+            await api.put(`${endpoint}${productId}/image`, formData);
+
+            toastInstance.success("Image upload successful");
+
+            setOpen(false);
+
+            await dispatch(dashboardProductsAction("", isAdmin));
+        } catch (error) {
+            console.error("Update product image error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.description || "Product image upload failed"
+            );
+        } finally {
+            setLoader(false);
+        }
+    };
+
+// ==================== DASHBOARD CATEGORIES ====================
+
+export const getAllCategoriesDashboard =
+    (queryString = "") => async (dispatch) => {
+        dispatch({ type: "CATEGORY_LOADER" });
+
+        try {
+            const { data } = await api.get(
+                `/public/categories?${queryString}`
+            );
+
+            dispatch({
+                type: "FETCH_CATEGORIES",
+                payload: data.content,
+                pageNumber: data.pageNumber,
+                pageSize: data.pageSize,
+                totalElements: data.totalElements,
+                totalPages: data.totalPages,
+                lastPage: data.lastPage,
+            });
+
+            dispatch({ type: "CATEGORY_SUCCESS" });
+        } catch (error) {
+            console.error("Dashboard categories error:", error);
+
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Failed to fetch categories",
+            });
+        }
+    };
 
 export const createCategoryDashboardAction =
-  (sendData, setOpen, reset, toast) => async (dispatch, getState) => {
-    try {
-      dispatch({ type: "CATEGORY_LOADER" });
-      await api.post("/admin/categories", sendData);
-      dispatch({ type: "CATEGORY_SUCCESS" });
-      reset();
-      toast.success("Category Created Successful");
-      setOpen(false);
-      await dispatch(getAllCategoriesDashboard());
-    } catch (err) {
-      console.log(err);
-      toast.error(
-        err?.response?.data?.categoryName || "Failed to create new category"
-      );
+    (sendData, setOpen, reset, toastInstance) =>
+    async (dispatch) => {
+        try {
+            dispatch({ type: "CATEGORY_LOADER" });
 
-      dispatch({
-        type: "IS_ERROR",
-        payload: err?.response?.data?.message || "Internal Server Error",
-      });
-    }
-  };
+            await api.post("/admin/categories", sendData);
+
+            dispatch({ type: "CATEGORY_SUCCESS" });
+
+            reset();
+            toastInstance.success("Category created successfully");
+            setOpen(false);
+
+            await dispatch(getAllCategoriesDashboard());
+        } catch (error) {
+            console.error("Create category error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.categoryName ||
+                error?.response?.data?.message ||
+                "Failed to create new category"
+            );
+
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Internal Server Error",
+            });
+        }
+    };
 
 export const updateCategoryDashboardAction =
-  (sendData, setOpen, categoryID, reset, toast) =>
-  async (dispatch, getState) => {
-    try {
-      dispatch({ type: "CATEGORY_LOADER" });
+    (sendData, setOpen, categoryID, reset, toastInstance) =>
+    async (dispatch) => {
+        try {
+            dispatch({ type: "CATEGORY_LOADER" });
 
-      await api.put(`/admin/categories/${categoryID}`, sendData);
+            await api.put(`/admin/categories/${categoryID}`, sendData);
 
-      dispatch({ type: "CATEGORY_SUCCESS" });
+            dispatch({ type: "CATEGORY_SUCCESS" });
 
-      reset();
-      toast.success("Category Update Successful");
-      setOpen(false);
-      await dispatch(getAllCategoriesDashboard());
-    } catch (err) {
-      console.log(err);
-      toast.error(
-        err?.response?.data?.categoryName || "Failed to update category"
-      );
+            reset();
+            toastInstance.success("Category updated successfully");
+            setOpen(false);
 
-      dispatch({
-        type: "IS_ERROR",
-        payload: err?.response?.data?.message || "Internal Server Error",
-      });
-    }
-  };
+            await dispatch(getAllCategoriesDashboard());
+        } catch (error) {
+            console.error("Update category error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.categoryName ||
+                error?.response?.data?.message ||
+                "Failed to update category"
+            );
+
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Internal Server Error",
+            });
+        }
+    };
 
 export const deleteCategoryDashboardAction =
-  (setOpen, categoryID, toast) => async (dispatch, getState) => {
-    try {
-      dispatch({ type: "CATEGORY_LOADER" });
+    (setOpen, categoryID, toastInstance) =>
+    async (dispatch) => {
+        try {
+            dispatch({ type: "CATEGORY_LOADER" });
 
-      await api.delete(`/admin/categories/${categoryID}`);
+            await api.delete(`/admin/categories/${categoryID}`);
 
-      dispatch({ type: "CATEGORY_SUCCESS" });
+            dispatch({ type: "CATEGORY_SUCCESS" });
 
-      toast.success("Category Delete Successful");
-      setOpen(false);
-      await dispatch(getAllCategoriesDashboard());
-    } catch (err) {
-      console.log(err);
-      toast.error(err?.response?.data?.message || "Failed to delete category");
-      dispatch({
-        type: "IS_ERROR",
-        payload: err?.response?.data?.message || "Internal Server Error",
-      });
-    }
-  };
+            toastInstance.success("Category deleted successfully");
+            setOpen(false);
 
+            await dispatch(getAllCategoriesDashboard());
+        } catch (error) {
+            console.error("Delete category error:", error);
 
-  export const getAllSellersDashboard =
-  (queryString) => async (dispatch, getState) => {
-    const { user } = getState().auth;
-    try {
-      dispatch({ type: "IS_FETCHING" });
-      const { data } = await api.get(`/auth/sellers?${queryString}`);
-      dispatch({
-        type: "GET_SELLERS",
-        payload: data["content"],
-        pageNumber: data["pageNumber"],
-        pageSize: data["pageSize"],
-        totalElements: data["totalElements"],
-        totalPages: data["totalPages"],
-        lastPage: data["lastPage"],
-      });
+            toastInstance.error(
+                error?.response?.data?.message || "Failed to delete category"
+            );
 
-      dispatch({ type: "IS_SUCCESS" });
-    } catch (err) {
-      console.log(err);
-      dispatch({
-        type: "IS_ERROR",
-        payload: err?.response?.data?.message || "Failed to fetch sellers data",
-      });
-    }
-  };
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Internal Server Error",
+            });
+        }
+    };
+
+// ==================== SELLERS DASHBOARD ====================
+
+export const getAllSellersDashboard =
+    (queryString = "") => async (dispatch) => {
+        try {
+            dispatch({ type: "IS_FETCHING" });
+
+            const { data } = await api.get(`/auth/sellers?${queryString}`);
+
+            dispatch({
+                type: "GET_SELLERS",
+                payload: data.content,
+                pageNumber: data.pageNumber,
+                pageSize: data.pageSize,
+                totalElements: data.totalElements,
+                totalPages: data.totalPages,
+                lastPage: data.lastPage,
+            });
+
+            dispatch({ type: "IS_SUCCESS" });
+        } catch (error) {
+            console.error("Fetch sellers error:", error);
+
+            dispatch({
+                type: "IS_ERROR",
+                payload: error?.response?.data?.message || "Failed to fetch sellers data",
+            });
+        }
+    };
 
 export const addNewDashboardSeller =
-  (sendData, toast, reset, setOpen, setLoader) => async (dispatch) => {
-    try {
-      setLoader(true);
-      await api.post("/auth/signup", sendData);
-      reset();
-      toast.success("Seller registered successfully!");
+    (sendData, toastInstance, reset, setOpen, setLoader) =>
+    async (dispatch) => {
+        try {
+            setLoader(true);
 
-      await dispatch(getAllSellersDashboard());
-    } catch (err) {
-      console.log(err);
-      toast.error(
-        err?.response?.data?.message ||
-          err?.response?.data?.password ||
-          "Internal Server Error"
-      );
-    } finally {
-      setLoader(false);
-      setOpen(false);
+            await api.post("/auth/signup", sendData);
+
+            reset();
+            toastInstance.success("Seller registered successfully!");
+
+            await dispatch(getAllSellersDashboard());
+        } catch (error) {
+            console.error("Create seller error:", error);
+
+            toastInstance.error(
+                error?.response?.data?.message ||
+                error?.response?.data?.password ||
+                "Internal Server Error"
+            );
+        } finally {
+            setLoader(false);
+            setOpen(false);
+        }
+    };
+
+// ==================== DASHBOARD ANALYTICS ====================
+
+export const analyticsAction = () => async (dispatch) => {
+    try {
+        dispatch({ type: "IS_FETCHING" });
+
+        const { data } = await api.get("/admin/app/analytics");
+
+        dispatch({
+            type: "FETCH_ANALYTICS",
+            payload: data,
+        });
+
+        dispatch({ type: "IS_SUCCESS" });
+
+    } catch (error) {
+        console.error("Analytics error:", error);
+
+        dispatch({
+            type: "IS_ERROR",
+            payload:
+                error?.response?.data?.message ||
+                "Failed to fetch analytics",
+        });
     }
-  };
+};
+
