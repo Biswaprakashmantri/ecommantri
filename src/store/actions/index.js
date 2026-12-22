@@ -462,6 +462,43 @@ export const verifyRazorpayPayment = (sendData, navigate) => async (dispatch) =>
     }
 };
 
+export const placeCodOrder = (sendData, navigate) => async (dispatch) => {
+    dispatch({ type: "IS_FETCHING" });
+
+    try {
+        const paymentMethod = "Cash on Delivery";
+
+        const { data } = await api.post(
+            `/order/users/payments/${encodeURIComponent(paymentMethod)}`,
+            sendData
+        );
+
+        dispatch({ type: "IS_SUCCESS" });
+
+        toast.success("Order placed successfully!");
+
+        if (navigate) {
+            navigate("/order-confirm");
+        }
+
+        return data;
+
+    } catch (error) {
+        console.error("COD order error:", error);
+
+        const message =
+            error?.response?.data?.message ||
+            "Failed to place COD order";
+
+        dispatch({ type: "IS_ERROR", payload: message });
+
+        toast.error(message);
+
+        throw error;
+    }
+};
+
+
 
 // ==================== ORDERS DASHBOARD ====================
 
